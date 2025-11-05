@@ -1,46 +1,71 @@
 import React, { useState } from "react";
 import "./App.css";
-import * as pdfjsLib from "pdfjs-dist";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+import * as pdfjsLib from "pdfjs-dist";
+import workerSrc from "./pdfWorker";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
 
 function App() {
   const [inputText, setInputText] = useState("");
   const [quiz, setQuiz] = useState(null);
 
-  // Extract PDF text
+  // ✅ Extract text from uploaded PDF
   const extractPdfText = async (file) => {
     const buffer = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    let fullText = "";
 
+    let fullText = "";
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
-      fullText += content.items.map((t) => t.str).join(" ") + "\n";
+      fullText += content.items.map((t) => t.str).join(" ") + " ";
     }
     return fullText;
   };
 
+  // ✅ Handle PDF input
   const handlePdfUpload = async (event) => {
     const file = event.target.files[0];
     if (!file) return;
-    const text = await extractPdfText(file);
-    setInputText(text);
+
+    try {
+      const text = await extractPdfText(file);
+      setInputText(text);
+    } catch (err) {
+      alert("Error reading PDF.");
+      console.error(err);
+    }
   };
 
+  // ✅ Send text to backend to generate quiz
   const generateQuiz = async () => {
-    if (!inputText.trim()) return alert("Please paste text or upload a PDF first!");
+    if (!inputText.trim()) {
+      alert("Please paste text or upload a PDF first!");
+      return;
+    }
 
-    const response = await fetch("http://localhost:3001/generate-quiz", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: inputText }),
-    });
+    try {
+      const response = await fetch("http://localhost:3001/generate-quiz", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: inputText }),
+      });
 
-    const data = await response.json();
-    setQuiz(data.quiz || []);
+      const data = await response.json();
+
+      // ✅ SAFETY PROTECTION
+      if (Array.isArray(data.quiz)) {
+        setQuiz(data.quiz);
+      } else {
+        console.warn("⚠ Server did not return JSON quiz array:", data);
+        setQuiz([]); // prevent crashing
+      }
+    } catch (err) {
+      alert("Error contacting quiz server.");
+      console.error(err);
+      setQuiz([]); // prevent crashing
+    }
   };
 
   return (
@@ -52,11 +77,13 @@ function App() {
         <span role="img" aria-label="book">📘</span> Smart Study Quest
       </h1>
 
+      {/* ✅ Upload PDF */}
       <label className="upload-label">
         Upload PDF
         <input type="file" accept="application/pdf" onChange={handlePdfUpload} />
       </label>
 
+      {/* ✅ Manual textbox */}
       <textarea
         className="input-box"
         value={inputText}
@@ -70,9 +97,10 @@ function App() {
 
       <h2 className="quiz-header">📄 Quiz</h2>
 
-      {!quiz ? (
-        <p>No quiz generated yet.</p>
-      ) : (
+      {/* ✅ QUIZ DISPLAY */}
+      {!quiz || quiz.length === 0 ? (
+        <p>No valid quiz data yet.</p>
+      ) : Array.isArray(quiz) ? (
         <div className="quiz-box">
           {quiz.map((q, i) => (
             <div key={i} className="quiz-item">
@@ -82,6 +110,8 @@ function App() {
             </div>
           ))}
         </div>
+      ) : (
+        <p>⚠ Could not read quiz format.</p>
       )}
     </div>
   );
